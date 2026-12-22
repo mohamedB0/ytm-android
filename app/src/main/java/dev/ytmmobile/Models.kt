@@ -132,6 +132,25 @@ data class PlaylistMore(
 )
 
 @Serializable
+data class Lyrics(val text: String = "")
+
+@Serializable
+data class SessionState(@SerialName("signed_in") val signedIn: Boolean = false)
+
+@Serializable
+data class Library(
+    val playlists: List<Card> = emptyList(),
+    val albums: List<Card> = emptyList(),
+    val artists: List<Card> = emptyList(),
+    @SerialName("playlists_failed") val playlistsFailed: Boolean = false,
+    @SerialName("albums_failed") val albumsFailed: Boolean = false,
+    @SerialName("artists_failed") val artistsFailed: Boolean = false,
+)
+
+@Serializable
+data class Account(val name: String? = null, val photo: String? = null)
+
+@Serializable
 data class StreamResult(
     val url: String,
     @SerialName("userAgent") val userAgent: String = "",

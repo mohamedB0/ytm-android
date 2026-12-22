@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -80,6 +81,12 @@ fun App(vm: AppViewModel = viewModel()) {
                                 icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                                 label = { Text("Search") },
                             )
+                            NavigationBarItem(
+                                selected = top == Screen.Library,
+                                onClick = { vm.goRoot(Screen.Library) },
+                                icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
+                                label = { Text("Library") },
+                            )
                         }
                     }
                 },
@@ -88,6 +95,7 @@ fun App(vm: AppViewModel = viewModel()) {
                     when (top) {
                         Screen.Home -> HomeScreen(vm)
                         Screen.Search -> SearchScreen(vm)
+                        Screen.Library -> LibraryScreen(vm)
                         is Screen.Album, is Screen.Playlist, is Screen.Artist -> DetailScreens(vm)
                     }
                 }

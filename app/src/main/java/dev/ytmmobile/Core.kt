@@ -22,4 +22,18 @@ object Core {
     external fun artist(id: String): String
 
     external fun stream(videoId: String): String
+
+    external fun lyrics(videoId: String): String
+
+    external fun setCookie(cookie: String): String
+
+    external fun restoreCookie(cookie: String): String
+
+    external fun signOut(): String
+
+    external fun signedIn(): String
+
+    external fun library(): String
+
+    external fun account(): String
 }

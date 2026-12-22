@@ -2,7 +2,9 @@ package dev.ytmmobile
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.net.Uri
+import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +17,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,10 +26,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface Screen {
     data object Home : Screen
     data object Search : Screen
+    data object Library : Screen
     data class Album(val id: String) : Screen
     data class Playlist(val id: String) : Screen
     data class Artist(val id: String) : Screen
@@ -57,6 +62,22 @@ data class DetailState(
     val loadMoreFailed: Boolean = false,
 )
 
+data class LyricsState(
+    val videoId: String = "",
+    val loading: Boolean = false,
+    val text: String? = null,
+    val error: String? = null,
+)
+
+data class LibraryState(
+    val signedIn: Boolean = false,
+    val signingIn: Boolean = false,
+    val loading: Boolean = false,
+    val library: Library? = null,
+    val account: Account? = null,
+    val error: String? = null,
+)
+
 /** Holds the screens' state, the back stack, and the connection to the playback service. */
 @UnstableApi
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -75,11 +96,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _player = MutableStateFlow(PlayerUi())
     val player: StateFlow<PlayerUi> = _player.asStateFlow()
 
+    private val _lyrics = MutableStateFlow(LyricsState())
+    val lyrics: StateFlow<LyricsState> = _lyrics.asStateFlow()
+
+    private val _library = MutableStateFlow(LibraryState())
+    val library: StateFlow<LibraryState> = _library.asStateFlow()
+
+    private val prefs = app.getSharedPreferences("ytm_session", Context.MODE_PRIVATE)
     private val detailCache = mutableMapOf<Screen, DetailState>()
+    private val lyricsCache = mutableMapOf<String, String>()
     private var homeJob: Job? = null
     private var searchJob: Job? = null
     private var detailJob: Job? = null
     private var moreJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var libraryJob: Job? = null
 
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -91,6 +122,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        restoreSession()
         loadHome()
         connect()
         viewModelScope.launch {
@@ -189,6 +221,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (current.size == 1 && current.first() == screen) return
         _stack.value = listOf(screen)
         if (screen == Screen.Home && _home.value.page == null && !_home.value.loading) loadHome()
+        if (screen == Screen.Library) loadLibrary()
     }
 
     fun open(target: Target?) {
@@ -294,6 +327,119 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun retryLoadMore() {
         _detail.update { if (it.loadMoreFailed) it.copy(loadMoreFailed = false) else it }
         loadMore()
+    }
+
+    // -------------------------------------------------------------- library
+
+    private fun restoreSession() {
+        val cookie = prefs.getString("cookie", null)?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { Backend.restoreCookie(cookie) }.isSuccess }
+            if (ok) {
+                _library.update { it.copy(signedIn = true) }
+                loadAccount()
+                loadHome()
+            }
+        }
+    }
+
+    fun signIn(cookie: String) {
+        if (_library.value.signingIn) return
+        _library.update { it.copy(signingIn = true, error = null) }
+        viewModelScope.launch {
+            try {
+                Backend.setCookie(cookie)
+                prefs.edit().putString("cookie", cookie).apply()
+                _library.update { it.copy(signedIn = true, signingIn = false, library = null, error = null) }
+                loadAccount()
+                loadLibrary(force = true)
+                loadHome()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _library.update { it.copy(signingIn = false, error = e.message ?: "Couldn't sign in") }
+            }
+        }
+    }
+
+    fun signOut() {
+        libraryJob?.cancel()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { Backend.signOut() } }
+            prefs.edit().remove("cookie").apply()
+            runCatching {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+            }
+            detailCache.clear()
+            _library.value = LibraryState()
+            loadHome()
+        }
+    }
+
+    private fun loadAccount() {
+        viewModelScope.launch {
+            try {
+                val account = Backend.account()
+                _library.update { it.copy(account = account) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun loadLibrary(force: Boolean = false) {
+        val state = _library.value
+        if (!state.signedIn) return
+        if (!force && (state.library != null || state.loading)) return
+        libraryJob?.cancel()
+        _library.update { it.copy(loading = true, error = null) }
+        libraryJob = viewModelScope.launch {
+            try {
+                val lib = Backend.library()
+                _library.update { it.copy(loading = false, library = lib, error = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _library.update { it.copy(loading = false, error = e.message ?: "Couldn't load your library") }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- lyrics
+
+    fun loadLyrics(videoId: String, force: Boolean = false) {
+        if (videoId.isBlank()) return
+        if (!force && _lyrics.value.videoId == videoId && _lyrics.value.loading) return
+        if (!force) {
+            val cached = lyricsCache[videoId]
+            if (cached != null) {
+                lyricsJob?.cancel()
+                _lyrics.value = LyricsState(videoId = videoId, text = cached)
+                return
+            }
+        }
+        lyricsJob?.cancel()
+        _lyrics.value = LyricsState(videoId = videoId, loading = true)
+        lyricsJob = viewModelScope.launch {
+            try {
+                val result = Backend.lyrics(videoId)
+                lyricsCache[videoId] = result.text
+                _lyrics.update { if (it.videoId == videoId) LyricsState(videoId = videoId, text = result.text) else it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _lyrics.update {
+                    if (it.videoId == videoId) LyricsState(videoId = videoId, error = e.message ?: "Couldn't load lyrics") else it
+                }
+            }
+        }
+    }
+
+    fun retryLyrics() {
+        val videoId = _lyrics.value.videoId
+        if (videoId.isNotBlank()) loadLyrics(videoId, force = true)
     }
 
     // ------------------------------------------------------------- playback

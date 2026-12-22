@@ -151,6 +151,33 @@ pub struct PlaylistMore {
     pub continuation: Option<String>,
 }
 
+/// The signed-in account's library: saved playlists and albums, and subscribed artists.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Library {
+    pub playlists: Vec<Card>,
+    pub albums: Vec<Card>,
+    pub artists: Vec<Card>,
+    pub playlists_failed: bool,
+    pub albums_failed: bool,
+    pub artists_failed: bool,
+}
+
+/// The signed-in account's name and photo.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Account {
+    pub name: Option<String>,
+    pub photo: Option<String>,
+}
+
+/// A song's lyrics as YouTube Music shows them; `text` is empty when it has none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lyrics {
+    pub text: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

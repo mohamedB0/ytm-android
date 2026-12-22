@@ -92,6 +92,53 @@ pub extern "system" fn Java_dev_ytmmobile_Core_stream<'a>(mut env: JNIEnv<'a>, _
     reply(&mut env, || stream::stream(&video_id))
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_lyrics<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, video_id: JString<'a>) -> jstring {
+    let video_id = arg(&mut env, &video_id);
+    reply(&mut env, || async { page(parse::lyrics(&video_id).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_setCookie<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, cookie: JString<'a>) -> jstring {
+    let cookie = arg(&mut env, &cookie);
+    reply(&mut env, || async {
+        api::sign_in(&cookie).await?;
+        Ok(json!({ "signed_in": true }))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_restoreCookie<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, cookie: JString<'a>) -> jstring {
+    let cookie = arg(&mut env, &cookie);
+    reply(&mut env, || async {
+        api::restore(&cookie)?;
+        Ok(json!({ "signed_in": true }))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_signOut<'a>(mut env: JNIEnv<'a>, _: JClass<'a>) -> jstring {
+    reply(&mut env, || async {
+        api::sign_out();
+        Ok(json!({ "signed_in": false }))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_signedIn<'a>(mut env: JNIEnv<'a>, _: JClass<'a>) -> jstring {
+    reply(&mut env, || async { Ok(json!({ "signed_in": api::signed_in() })) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_library<'a>(mut env: JNIEnv<'a>, _: JClass<'a>) -> jstring {
+    reply(&mut env, || async { page(parse::library().await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_account<'a>(mut env: JNIEnv<'a>, _: JClass<'a>) -> jstring {
+    reply(&mut env, || async { page(parse::account().await) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

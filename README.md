@@ -33,4 +33,5 @@ Then run `./gradlew :app:assembleDebug` (or just let GitHub Actions do both step
 
 ## Not done yet
 
-Sign-in, library, lyrics, downloads.
+Downloads, and changing the library from inside the app (liking songs, adding or editing
+playlists).

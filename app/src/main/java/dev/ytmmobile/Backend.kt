@@ -60,6 +60,27 @@ object Backend {
     suspend fun artist(id: String): ArtistPage =
         call({ Core.artist(id) }, ArtistPage.serializer())
 
+    suspend fun lyrics(videoId: String): Lyrics =
+        call({ Core.lyrics(videoId) }, Lyrics.serializer())
+
+    suspend fun setCookie(cookie: String): SessionState =
+        call({ Core.setCookie(cookie) }, SessionState.serializer())
+
+    suspend fun restoreCookie(cookie: String): SessionState =
+        call({ Core.restoreCookie(cookie) }, SessionState.serializer())
+
+    suspend fun signOut(): SessionState =
+        call({ Core.signOut() }, SessionState.serializer())
+
+    suspend fun signedIn(): SessionState =
+        call({ Core.signedIn() }, SessionState.serializer())
+
+    suspend fun library(): Library =
+        call({ Core.library() }, Library.serializer())
+
+    suspend fun account(): Account =
+        call({ Core.account() }, Account.serializer())
+
     suspend fun stream(videoId: String): StreamResult =
         withContext(Dispatchers.IO) { streamBlocking(videoId) }
 

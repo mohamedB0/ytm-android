@@ -38,7 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,12 +53,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.ytmmobile.AppViewModel
+import dev.ytmmobile.LyricsState
 import dev.ytmmobile.PlayerUi
 import dev.ytmmobile.QueueEntry
 
 @Composable
 fun NowPlayingScreen(vm: AppViewModel, player: PlayerUi, onClose: () -> Unit) {
+    val lyrics by vm.lyrics.collectAsState()
+    LaunchedEffect(player.videoId) {
+        if (player.videoId.isNotBlank()) vm.loadLyrics(player.videoId)
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(
@@ -138,6 +147,11 @@ fun NowPlayingScreen(vm: AppViewModel, player: PlayerUi, onClose: () -> Unit) {
                         )
                     }
                 }
+                if (player.videoId.isNotBlank()) {
+                    item {
+                        LyricsSection(state = lyrics, videoId = player.videoId, onRetry = vm::retryLyrics)
+                    }
+                }
                 if (player.queue.size > 1) {
                     item {
                         Column(Modifier.padding(top = 12.dp)) {
@@ -154,6 +168,40 @@ fun NowPlayingScreen(vm: AppViewModel, player: PlayerUi, onClose: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSection(state: LyricsState, videoId: String, onRetry: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
+        Text("Lyrics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        when {
+            state.videoId != videoId || state.loading -> CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            state.error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = state.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onRetry) { Text("Try again") }
+            }
+            state.text.isNullOrBlank() -> Text(
+                text = "No lyrics for this song",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            else -> Text(
+                text = state.text.orEmpty().trim(),
+                style = MaterialTheme.typography.bodyLarge,
+                lineHeight = 26.sp,
+            )
         }
     }
 }
