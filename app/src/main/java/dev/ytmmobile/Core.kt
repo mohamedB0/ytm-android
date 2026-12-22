@@ -36,4 +36,12 @@ object Core {
     external fun library(): String
 
     external fun account(): String
+
+    external fun songRating(videoId: String): String
+
+    external fun setLike(videoId: String, like: Boolean): String
+
+    external fun addToPlaylist(playlistId: String, videoId: String): String
+
+    external fun createPlaylist(title: String, videoId: String): String
 }

@@ -178,6 +178,20 @@ pub struct Lyrics {
     pub text: String,
 }
 
+/// Whether the signed-in account likes a song.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LikeState {
+    pub liked: bool,
+}
+
+/// The playlist a song was added to (or that was created for it).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaylistChange {
+    pub playlist_id: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -33,5 +33,4 @@ Then run `./gradlew :app:assembleDebug` (or just let GitHub Actions do both step
 
 ## Not done yet
 
-Downloads, and changing the library from inside the app (liking songs, adding or editing
-playlists).
+Downloads, and deeper playlist editing (removing songs, renaming and deleting playlists).

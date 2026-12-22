@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
-use jni::sys::jstring;
+use jni::sys::{jboolean, jstring};
 use serde_json::{Value, json};
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -137,6 +137,48 @@ pub extern "system" fn Java_dev_ytmmobile_Core_library<'a>(mut env: JNIEnv<'a>, 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_ytmmobile_Core_account<'a>(mut env: JNIEnv<'a>, _: JClass<'a>) -> jstring {
     reply(&mut env, || async { page(parse::account().await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_songRating<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, video_id: JString<'a>) -> jstring {
+    let video_id = arg(&mut env, &video_id);
+    reply(&mut env, || async { page(parse::song_rating(&video_id).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_setLike<'a>(
+    mut env: JNIEnv<'a>,
+    _: JClass<'a>,
+    video_id: JString<'a>,
+    like: jboolean,
+) -> jstring {
+    let video_id = arg(&mut env, &video_id);
+    let like = like != 0;
+    reply(&mut env, || async { page(parse::set_like(&video_id, like).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_addToPlaylist<'a>(
+    mut env: JNIEnv<'a>,
+    _: JClass<'a>,
+    playlist_id: JString<'a>,
+    video_id: JString<'a>,
+) -> jstring {
+    let playlist_id = arg(&mut env, &playlist_id);
+    let video_id = arg(&mut env, &video_id);
+    reply(&mut env, || async { page(parse::add_to_playlist(&playlist_id, &video_id).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_createPlaylist<'a>(
+    mut env: JNIEnv<'a>,
+    _: JClass<'a>,
+    title: JString<'a>,
+    video_id: JString<'a>,
+) -> jstring {
+    let title = arg(&mut env, &title);
+    let video_id = arg(&mut env, &video_id);
+    reply(&mut env, || async { page(parse::create_playlist(&title, &video_id).await) })
 }
 
 #[cfg(test)]

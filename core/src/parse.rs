@@ -6,7 +6,7 @@ use anyhow::anyhow;
 use serde_json::{Value, json};
 
 use crate::api;
-use crate::model::{Account, ArtistPage, Card, Chip, Collection, HomePage, Library, Link, Lyrics, PlaylistMore, SearchResult, Shelf, ShelfKind, Target, Thumb, Track};
+use crate::model::{Account, ArtistPage, Card, Chip, Collection, HomePage, Library, LikeState, Link, Lyrics, PlaylistChange, PlaylistMore, SearchResult, Shelf, ShelfKind, Target, Thumb, Track};
 
 // ------------------------------------------------------------------------ home
 
@@ -352,6 +352,103 @@ fn parse_lyrics(page: &Value) -> String {
         .flat_map(|s| arr(&s["musicDescriptionShelfRenderer"]["description"]["runs"]))
         .filter_map(|r| r["text"].as_str())
         .collect()
+}
+
+// ------------------------------------------------------------------- rating/edits
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rating {
+    Like,
+    Dislike,
+    Indifferent,
+}
+
+impl Rating {
+    fn from_status(status: &Value) -> Option<Self> {
+        match status.as_str()? {
+            "DISLIKE" => Some(Self::Dislike),
+            "LIKE" => Some(Self::Like),
+            "INDIFFERENT" => Some(Self::Indifferent),
+            _ => None,
+        }
+    }
+}
+
+/// Whether the signed-in account likes `video_id`.
+pub async fn song_rating(video_id: &str) -> anyhow::Result<LikeState> {
+    anyhow::ensure!(api::signed_in(), "Sign in to like songs");
+    let v = api::call("next", json!({ "videoId": video_id, "isAudioOnly": true })).await?;
+    Ok(LikeState { liked: matches!(parse_rating(&v, video_id), Some(Rating::Like)) })
+}
+
+fn parse_rating(v: &Value, video_id: &str) -> Option<Rating> {
+    let overlay = &v["playerOverlays"]["playerOverlayRenderer"];
+    // The segmented player buttons use the current upload's rating entity.
+    if v["currentVideoEndpoint"]["watchEndpoint"]["videoId"].as_str() == Some(video_id)
+        && let Some(rating) = arr(&overlay["videoActionBar"]["videoActionBarViewModel"]["buttons"]).iter().find_map(|button| {
+            let button = button.get("buttonViewModel").unwrap_or(button);
+            let like = &button["segmentedLikeDislikeButtonViewModel"]["likeButtonViewModel"];
+            let like = like.get("likeButtonViewModel").unwrap_or(like);
+            let entity = &like["likeStatusEntity"];
+            let updated = like["likeStatusEntityKey"].as_str().or_else(|| entity["key"].as_str()).and_then(|key| {
+                arr(&v["frameworkUpdates"]["entityBatchUpdate"]["mutations"]).iter().rev().find_map(|mutation| {
+                    let rating = &mutation["payload"]["likeStatusEntity"];
+                    (rating["key"].as_str() == Some(key)).then(|| Rating::from_status(&rating["likeStatus"])).flatten()
+                })
+            });
+            updated.or_else(|| Rating::from_status(&entity["likeStatus"]))
+        })
+    {
+        return Some(rating);
+    }
+    // Older player overlays carry the target and rating directly.
+    arr(&overlay["actions"]).iter().find_map(|a| {
+        let button = &a["likeButtonRenderer"];
+        (button["target"]["videoId"].as_str() == Some(video_id)).then(|| Rating::from_status(&button["likeStatus"])).flatten()
+    })
+}
+
+/// Like or un-like a song for the signed-in account.
+pub async fn set_like(video_id: &str, like: bool) -> anyhow::Result<LikeState> {
+    anyhow::ensure!(api::signed_in(), "Sign in to like songs");
+    let endpoint = if like { "like/like" } else { "like/removelike" };
+    write(endpoint, json!({ "target": { "videoId": video_id } })).await?;
+    Ok(LikeState { liked: like })
+}
+
+/// Add a song to one of the signed-in account's playlists, skipping duplicates.
+pub async fn add_to_playlist(playlist_id: &str, video_id: &str) -> anyhow::Result<PlaylistChange> {
+    anyhow::ensure!(api::signed_in(), "Sign in to edit playlists");
+    let body = json!({
+        "playlistId": playlist_id,
+        "actions": [{
+            "action": "ACTION_ADD_VIDEO",
+            "addedVideoId": video_id,
+            "dedupeOption": "DEDUPE_OPTION_DROP_DUPLICATE",
+        }],
+    });
+    write("browse/edit_playlist", body).await?;
+    Ok(PlaylistChange { playlist_id: playlist_id.to_owned() })
+}
+
+/// Create a private playlist named `title` holding `video_id`.
+pub async fn create_playlist(title: &str, video_id: &str) -> anyhow::Result<PlaylistChange> {
+    anyhow::ensure!(api::signed_in(), "Sign in to edit playlists");
+    let title: String = title.trim().chars().filter(|c| !matches!(c, '<' | '>')).collect();
+    anyhow::ensure!(!title.is_empty(), "Name the playlist first");
+    let body = json!({ "title": title, "description": "", "privacyStatus": "PRIVATE", "videoIds": [video_id] });
+    let value = write("playlist/create", body).await?;
+    let id = value["playlistId"].as_str().ok_or_else(|| anyhow!("YouTube Music did not return a playlist"))?;
+    Ok(PlaylistChange { playlist_id: id.to_owned() })
+}
+
+/// Check the response here so a rejected edit never looks successful in the UI.
+async fn write(endpoint: &str, body: Value) -> anyhow::Result<Value> {
+    let value = api::call(endpoint, body).await?;
+    if value["status"].as_str().is_some_and(|s| !s.contains("SUCCEEDED")) {
+        anyhow::bail!("YouTube Music rejected the change");
+    }
+    Ok(value)
 }
 
 // ----------------------------------------------------------------------- library
@@ -1442,6 +1539,39 @@ mod tests {
             {"itemSectionRenderer": {"contents": [{"messageRenderer": {}}]}}
         ]}}}}]}}});
         assert!(parse_library_songs(&empty, LIBRARY_SONGS, "Liked songs").tracks.is_empty());
+    }
+
+    #[test]
+    fn reads_like_status_from_player_overlays() {
+        let next = json!({
+            "currentVideoEndpoint": {"watchEndpoint": {"videoId": "abc"}},
+            "playerOverlays": {"playerOverlayRenderer": {"videoActionBar": {"videoActionBarViewModel": {"buttons": [
+                {"buttonViewModel": {"segmentedLikeDislikeButtonViewModel": {"likeButtonViewModel": {"likeButtonViewModel": {
+                    "likeStatusEntityKey": "key1"
+                }}}}}
+            ]}}}},
+            "frameworkUpdates": {"entityBatchUpdate": {"mutations": [
+                {"payload": {"likeStatusEntity": {"key": "key1", "likeStatus": "LIKE"}}}
+            ]}}
+        });
+        assert_eq!(parse_rating(&next, "abc"), Some(Rating::Like));
+        assert_eq!(parse_rating(&next, "other"), None);
+
+        let direct = json!({"playerOverlays": {"playerOverlayRenderer": {"actions": [
+            {"likeButtonRenderer": {"target": {"videoId": "abc"}, "likeStatus": "DISLIKE"}}
+        ]}}});
+        assert_eq!(parse_rating(&direct, "abc"), Some(Rating::Dislike));
+
+        let indifferent = json!({
+            "currentVideoEndpoint": {"watchEndpoint": {"videoId": "abc"}},
+            "playerOverlays": {"playerOverlayRenderer": {"videoActionBar": {"videoActionBarViewModel": {"buttons": [
+                {"buttonViewModel": {"segmentedLikeDislikeButtonViewModel": {"likeButtonViewModel": {"likeButtonViewModel": {
+                    "likeStatusEntity": {"likeStatus": "INDIFFERENT"}
+                }}}}}
+            ]}}}}
+        });
+        assert_eq!(parse_rating(&indifferent, "abc"), Some(Rating::Indifferent));
+        assert_eq!(parse_rating(&json!({}), "abc"), None);
     }
 
     #[test]

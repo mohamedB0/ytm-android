@@ -78,6 +78,18 @@ data class LibraryState(
     val error: String? = null,
 )
 
+data class EditState(
+    val videoId: String = "",
+    val liked: Boolean = false,
+    val ratingLoading: Boolean = false,
+    val likeBusy: Boolean = false,
+    val pickerOpen: Boolean = false,
+    val adding: Boolean = false,
+    val error: String? = null,
+    val addError: String? = null,
+    val notice: String? = null,
+)
+
 /** Holds the screens' state, the back stack, and the connection to the playback service. */
 @UnstableApi
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -102,6 +114,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _library = MutableStateFlow(LibraryState())
     val library: StateFlow<LibraryState> = _library.asStateFlow()
 
+    private val _edit = MutableStateFlow(EditState())
+    val edit: StateFlow<EditState> = _edit.asStateFlow()
+
     private val prefs = app.getSharedPreferences("ytm_session", Context.MODE_PRIVATE)
     private val detailCache = mutableMapOf<Screen, DetailState>()
     private val lyricsCache = mutableMapOf<String, String>()
@@ -111,6 +126,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var moreJob: Job? = null
     private var lyricsJob: Job? = null
     private var libraryJob: Job? = null
+    private var likeJob: Job? = null
+    private var addJob: Job? = null
 
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -364,6 +381,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun signOut() {
         libraryJob?.cancel()
+        likeJob?.cancel()
+        addJob?.cancel()
+        _edit.value = EditState()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { Backend.signOut() } }
             prefs.edit().remove("cookie").apply()
@@ -403,6 +423,145 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 _library.update { it.copy(loading = false, error = e.message ?: "Couldn't load your library") }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ edits
+
+    private fun invalidatePlaylist(id: String) {
+        val screen = Screen.Playlist(id)
+        detailCache.remove(screen)
+        if (_detail.value.screen == screen) loadDetail(screen)
+    }
+
+    fun loadLike(videoId: String) {
+        likeJob?.cancel()
+        if (videoId.isBlank()) {
+            _edit.value = EditState()
+            return
+        }
+        if (!_library.value.signedIn) {
+            _edit.value = EditState(videoId = videoId)
+            return
+        }
+        _edit.value = EditState(videoId = videoId, ratingLoading = true)
+        likeJob = viewModelScope.launch {
+            try {
+                val rating = Backend.songRating(videoId)
+                _edit.update {
+                    if (it.videoId == videoId && !it.likeBusy) it.copy(liked = rating.liked, ratingLoading = false)
+                    else if (it.videoId == videoId) it.copy(ratingLoading = false)
+                    else it
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _edit.update { if (it.videoId == videoId) it.copy(ratingLoading = false) else it }
+            }
+        }
+    }
+
+    fun toggleLike() {
+        val videoId = _player.value.videoId
+        if (videoId.isBlank()) return
+        if (!_library.value.signedIn) {
+            _edit.update { it.copy(videoId = videoId, error = "Sign in from the Library tab to like songs.") }
+            return
+        }
+        val state = _edit.value
+        if (state.likeBusy || state.ratingLoading) return
+        val liked = state.videoId == videoId && state.liked
+        val target = !liked
+        likeJob?.cancel()
+        _edit.update { it.copy(videoId = videoId, liked = liked, likeBusy = true, error = null, notice = null) }
+        likeJob = viewModelScope.launch {
+            try {
+                val result = Backend.setLike(videoId, target)
+                _edit.update {
+                    if (it.videoId == videoId) {
+                        it.copy(
+                            liked = result.liked,
+                            likeBusy = false,
+                            notice = if (result.liked) "Added to Liked songs" else "Removed from Liked songs",
+                        )
+                    } else {
+                        it
+                    }
+                }
+                invalidatePlaylist("FEmusic_liked_videos")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _edit.update {
+                    if (it.videoId == videoId) it.copy(likeBusy = false, error = e.message ?: "Couldn't update the like")
+                    else it
+                }
+            }
+        }
+    }
+
+    fun openAddToPlaylist() {
+        val videoId = _player.value.videoId
+        if (videoId.isBlank()) return
+        if (!_library.value.signedIn) {
+            _edit.update { it.copy(videoId = videoId, error = "Sign in from the Library tab to add songs to playlists.") }
+            return
+        }
+        _edit.update { it.copy(videoId = videoId, pickerOpen = true, error = null, notice = null, addError = null) }
+        loadLibrary()
+    }
+
+    fun closeAddToPlaylist() {
+        if (_edit.value.adding) return
+        _edit.update { it.copy(pickerOpen = false, addError = null) }
+    }
+
+    fun addCurrentToPlaylist(playlistId: String, title: String) {
+        val videoId = _player.value.videoId
+        if (videoId.isBlank() || _edit.value.adding) return
+        if (!_library.value.signedIn) {
+            _edit.update { it.copy(pickerOpen = false, error = "Sign in from the Library tab to edit playlists.") }
+            return
+        }
+        _edit.update { it.copy(adding = true, addError = null) }
+        addJob?.cancel()
+        addJob = viewModelScope.launch {
+            try {
+                Backend.addToPlaylist(playlistId, videoId)
+                _edit.update { it.copy(adding = false, pickerOpen = false, notice = "Added to \"$title\"") }
+                invalidatePlaylist(playlistId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _edit.update { it.copy(adding = false, addError = e.message ?: "Couldn't add to the playlist") }
+            }
+        }
+    }
+
+    fun createPlaylistForCurrent(title: String) {
+        val videoId = _player.value.videoId
+        if (videoId.isBlank() || _edit.value.adding) return
+        val name = title.trim()
+        if (name.isEmpty()) {
+            _edit.update { it.copy(addError = "Name the playlist first") }
+            return
+        }
+        if (!_library.value.signedIn) {
+            _edit.update { it.copy(pickerOpen = false, error = "Sign in from the Library tab to edit playlists.") }
+            return
+        }
+        _edit.update { it.copy(adding = true, addError = null) }
+        addJob?.cancel()
+        addJob = viewModelScope.launch {
+            try {
+                Backend.createPlaylist(name, videoId)
+                _edit.update { it.copy(adding = false, pickerOpen = false, notice = "Created \"$name\" and added the song") }
+                loadLibrary(force = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _edit.update { it.copy(adding = false, addError = e.message ?: "Couldn't create the playlist") }
             }
         }
     }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
@@ -30,11 +31,15 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ytmmobile.AppViewModel
+import dev.ytmmobile.EditState
 import dev.ytmmobile.LyricsState
 import dev.ytmmobile.PlayerUi
 import dev.ytmmobile.QueueEntry
@@ -62,8 +68,14 @@ import dev.ytmmobile.QueueEntry
 @Composable
 fun NowPlayingScreen(vm: AppViewModel, player: PlayerUi, onClose: () -> Unit) {
     val lyrics by vm.lyrics.collectAsState()
+    val edit by vm.edit.collectAsState()
+    val library by vm.library.collectAsState()
+    val currentEdit = if (edit.videoId == player.videoId) edit else EditState(videoId = player.videoId)
     LaunchedEffect(player.videoId) {
-        if (player.videoId.isNotBlank()) vm.loadLyrics(player.videoId)
+        if (player.videoId.isNotBlank()) {
+            vm.loadLyrics(player.videoId)
+            vm.loadLike(player.videoId)
+        }
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -145,6 +157,31 @@ fun NowPlayingScreen(vm: AppViewModel, player: PlayerUi, onClose: () -> Unit) {
                             onNext = vm::next,
                             onRepeat = vm::cycleRepeat,
                         )
+                        Spacer(Modifier.height(8.dp))
+                        TrackActions(
+                            edit = currentEdit,
+                            onLike = vm::toggleLike,
+                            onAddToPlaylist = vm::openAddToPlaylist,
+                        )
+                        if (!currentEdit.error.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = currentEdit.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                            )
+                        } else if (!currentEdit.notice.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = currentEdit.notice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
                 if (player.videoId.isNotBlank()) {
@@ -168,6 +205,38 @@ fun NowPlayingScreen(vm: AppViewModel, player: PlayerUi, onClose: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+    if (edit.pickerOpen) {
+        AddToPlaylistDialog(vm, edit, library)
+    }
+}
+
+@Composable
+private fun TrackActions(edit: EditState, onLike: () -> Unit, onAddToPlaylist: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedButton(onClick = onLike, enabled = !edit.likeBusy && !edit.ratingLoading) {
+            if (edit.likeBusy || edit.ratingLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                Icon(
+                    imageVector = if (edit.liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = if (edit.liked) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(if (edit.liked) "Liked" else "Like")
+        }
+        OutlinedButton(onClick = onAddToPlaylist, enabled = !edit.adding) {
+            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Add to playlist")
         }
     }
 }

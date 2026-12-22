@@ -151,6 +151,12 @@ data class Library(
 data class Account(val name: String? = null, val photo: String? = null)
 
 @Serializable
+data class LikeState(val liked: Boolean = false)
+
+@Serializable
+data class PlaylistChange(@SerialName("playlist_id") val playlistId: String = "")
+
+@Serializable
 data class StreamResult(
     val url: String,
     @SerialName("userAgent") val userAgent: String = "",

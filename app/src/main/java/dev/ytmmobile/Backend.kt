@@ -81,6 +81,18 @@ object Backend {
     suspend fun account(): Account =
         call({ Core.account() }, Account.serializer())
 
+    suspend fun songRating(videoId: String): LikeState =
+        call({ Core.songRating(videoId) }, LikeState.serializer())
+
+    suspend fun setLike(videoId: String, like: Boolean): LikeState =
+        call({ Core.setLike(videoId, like) }, LikeState.serializer())
+
+    suspend fun addToPlaylist(playlistId: String, videoId: String): PlaylistChange =
+        call({ Core.addToPlaylist(playlistId, videoId) }, PlaylistChange.serializer())
+
+    suspend fun createPlaylist(title: String, videoId: String): PlaylistChange =
+        call({ Core.createPlaylist(title, videoId) }, PlaylistChange.serializer())
+
     suspend fun stream(videoId: String): StreamResult =
         withContext(Dispatchers.IO) { streamBlocking(videoId) }
 
