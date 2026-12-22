@@ -1,0 +1,105 @@
+//! The Rust library behind the Android app: YouTube Music pages and audio streams, called
+//! over JNI. Each function takes its arguments as strings and returns JSON, or
+//! `{"error": "…"}` when something went wrong. Calls block on the network, so Java must
+//! never make them on its main thread.
+//!
+//! Adapted from Aeri (github.com/grapedjuice/ytm-rs), GPL-3.0.
+
+mod api;
+mod model;
+mod parse;
+mod stream;
+
+use std::future::Future;
+use std::sync::OnceLock;
+
+use jni::JNIEnv;
+use jni::objects::{JClass, JString};
+use jni::sys::jstring;
+use serde_json::{Value, json};
+
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime"))
+}
+
+fn arg(env: &mut JNIEnv, s: &JString) -> String {
+    env.get_string(s).map(Into::into).unwrap_or_default()
+}
+
+/// Runs `work` on the shared runtime and returns its JSON, or `{"error": …}`.
+/// A panic must not cross into Java.
+fn reply<F, Fut>(env: &mut JNIEnv, work: F) -> jstring
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = anyhow::Result<Value>>,
+{
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runtime().block_on(work())))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("internal error")))
+        .unwrap_or_else(|e| json!({ "error": format!("{e:#}") }));
+    env.new_string(out.to_string()).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+fn page<T: serde::Serialize>(result: anyhow::Result<T>) -> anyhow::Result<Value> {
+    Ok(serde_json::to_value(result?)?)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_home<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, params: JString<'a>) -> jstring {
+    let params = arg(&mut env, &params);
+    reply(&mut env, || async { page(parse::home(&params).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_search<'a>(
+    mut env: JNIEnv<'a>,
+    _: JClass<'a>,
+    query: JString<'a>,
+    filter: JString<'a>,
+) -> jstring {
+    let query = arg(&mut env, &query);
+    let filter = arg(&mut env, &filter);
+    reply(&mut env, || async { page(parse::search(&query, &filter).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_album<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, id: JString<'a>) -> jstring {
+    let id = arg(&mut env, &id);
+    reply(&mut env, || async { page(parse::album(&id).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_playlist<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, id: JString<'a>) -> jstring {
+    let id = arg(&mut env, &id);
+    reply(&mut env, || async { page(parse::playlist(&id).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_playlistMore<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, token: JString<'a>) -> jstring {
+    let token = arg(&mut env, &token);
+    reply(&mut env, || async { page(parse::playlist_more(&token).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_artist<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, id: JString<'a>) -> jstring {
+    let id = arg(&mut env, &id);
+    reply(&mut env, || async { page(parse::artist(&id).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_stream<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, video_id: JString<'a>) -> jstring {
+    let video_id = arg(&mut env, &video_id);
+    reply(&mut env, || stream::stream(&video_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_serialize_as_json() {
+        let out = page(Ok::<_, anyhow::Error>(json!({"a": 1}))).unwrap();
+        assert_eq!(out, json!({"a": 1}));
+        assert!(page::<u8>(Err(anyhow::anyhow!("boom"))).is_err());
+    }
+}
