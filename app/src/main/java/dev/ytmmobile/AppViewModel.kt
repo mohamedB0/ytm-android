@@ -90,6 +90,16 @@ data class EditState(
     val notice: String? = null,
 )
 
+data class PlaylistEditState(
+    val playlistId: String = "",
+    val busy: Boolean = false,
+    val removingIndex: Int? = null,
+    val renameOpen: Boolean = false,
+    val deleteOpen: Boolean = false,
+    val error: String? = null,
+    val notice: String? = null,
+)
+
 /** Holds the screens' state, the back stack, and the connection to the playback service. */
 @UnstableApi
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -117,6 +127,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _edit = MutableStateFlow(EditState())
     val edit: StateFlow<EditState> = _edit.asStateFlow()
 
+    private val _playlistEdit = MutableStateFlow(PlaylistEditState())
+    val playlistEdit: StateFlow<PlaylistEditState> = _playlistEdit.asStateFlow()
+
     private val prefs = app.getSharedPreferences("ytm_session", Context.MODE_PRIVATE)
     private val detailCache = mutableMapOf<Screen, DetailState>()
     private val lyricsCache = mutableMapOf<String, String>()
@@ -128,6 +141,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var libraryJob: Job? = null
     private var likeJob: Job? = null
     private var addJob: Job? = null
+    private var playlistJob: Job? = null
 
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -383,7 +397,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         libraryJob?.cancel()
         likeJob?.cancel()
         addJob?.cancel()
+        playlistJob?.cancel()
         _edit.value = EditState()
+        _playlistEdit.value = PlaylistEditState()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { Backend.signOut() } }
             prefs.edit().remove("cookie").apply()
@@ -433,6 +449,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val screen = Screen.Playlist(id)
         detailCache.remove(screen)
         if (_detail.value.screen == screen) loadDetail(screen)
+    }
+
+    private fun updateCachedCollection(screen: Screen, transform: (Collection) -> Collection) {
+        detailCache[screen]?.let { cached ->
+            val collection = cached.collection
+            if (collection != null) detailCache[screen] = cached.copy(collection = transform(collection))
+        }
+        val current = _detail.value
+        val collection = current.collection
+        if (current.screen == screen && collection != null) {
+            _detail.value = current.copy(collection = transform(collection))
+        }
     }
 
     fun loadLike(videoId: String) {
@@ -562,6 +590,135 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 _edit.update { it.copy(adding = false, addError = e.message ?: "Couldn't create the playlist") }
+            }
+        }
+    }
+
+    fun openRenamePlaylist(playlistId: String) {
+        if (!_library.value.signedIn) {
+            _playlistEdit.value = PlaylistEditState(playlistId = playlistId, error = "Sign in from the Library tab to edit playlists.")
+            return
+        }
+        if (_playlistEdit.value.busy) return
+        _playlistEdit.value = PlaylistEditState(playlistId = playlistId, renameOpen = true)
+    }
+
+    fun openDeletePlaylist(playlistId: String) {
+        if (!_library.value.signedIn) {
+            _playlistEdit.value = PlaylistEditState(playlistId = playlistId, error = "Sign in from the Library tab to edit playlists.")
+            return
+        }
+        if (_playlistEdit.value.busy) return
+        _playlistEdit.value = PlaylistEditState(playlistId = playlistId, deleteOpen = true)
+    }
+
+    fun closePlaylistDialog() {
+        if (_playlistEdit.value.busy) return
+        _playlistEdit.update { it.copy(renameOpen = false, deleteOpen = false, error = null) }
+    }
+
+    fun renamePlaylist(playlistId: String, title: String) {
+        val name = title.trim()
+        if (_playlistEdit.value.busy) return
+        if (name.isEmpty()) {
+            _playlistEdit.update { it.copy(playlistId = playlistId, error = "Name the playlist first") }
+            return
+        }
+        if (!_library.value.signedIn) {
+            _playlistEdit.value = PlaylistEditState(playlistId = playlistId, error = "Sign in from the Library tab to edit playlists.")
+            return
+        }
+        playlistJob?.cancel()
+        _playlistEdit.update { it.copy(playlistId = playlistId, busy = true, error = null, notice = null) }
+        playlistJob = viewModelScope.launch {
+            try {
+                Backend.renamePlaylist(playlistId, name)
+                updateCachedCollection(Screen.Playlist(playlistId)) { it.copy(title = name) }
+                _library.update { state ->
+                    val lib = state.library ?: return@update state
+                    val playlists = lib.playlists.map { card ->
+                        if ((card.target as? Target.Playlist)?.id == playlistId) card.copy(title = name) else card
+                    }
+                    state.copy(library = lib.copy(playlists = playlists))
+                }
+                _playlistEdit.update {
+                    if (it.playlistId == playlistId) it.copy(busy = false, renameOpen = false, notice = "Playlist renamed")
+                    else it
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _playlistEdit.update {
+                    if (it.playlistId == playlistId) it.copy(busy = false, error = e.message ?: "Couldn't rename the playlist")
+                    else it
+                }
+            }
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        if (_playlistEdit.value.busy) return
+        if (!_library.value.signedIn) {
+            _playlistEdit.value = PlaylistEditState(playlistId = playlistId, error = "Sign in from the Library tab to edit playlists.")
+            return
+        }
+        playlistJob?.cancel()
+        _playlistEdit.update { it.copy(playlistId = playlistId, busy = true, error = null, notice = null) }
+        playlistJob = viewModelScope.launch {
+            try {
+                Backend.deletePlaylist(playlistId)
+                val screen = Screen.Playlist(playlistId)
+                detailCache.remove(screen)
+                _playlistEdit.value = PlaylistEditState()
+                if (_stack.value.lastOrNull() == screen) back()
+                _library.update { state ->
+                    val lib = state.library ?: return@update state
+                    val playlists = lib.playlists.filterNot { (it.target as? Target.Playlist)?.id == playlistId }
+                    state.copy(library = lib.copy(playlists = playlists))
+                }
+                loadLibrary(force = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _playlistEdit.update {
+                    if (it.playlistId == playlistId) it.copy(busy = false, error = e.message ?: "Couldn't delete the playlist")
+                    else it
+                }
+            }
+        }
+    }
+
+    fun removeFromPlaylist(playlistId: String, index: Int, track: Track) {
+        if (_playlistEdit.value.busy) return
+        if (!_library.value.signedIn) {
+            _playlistEdit.value = PlaylistEditState(playlistId = playlistId, error = "Sign in from the Library tab to edit playlists.")
+            return
+        }
+        val setVideoId = track.setVideoId
+        if (setVideoId.isNullOrBlank() || track.id.isBlank()) {
+            _playlistEdit.value = PlaylistEditState(playlistId = playlistId, error = "This song can't be removed from the playlist.")
+            return
+        }
+        playlistJob?.cancel()
+        _playlistEdit.value = PlaylistEditState(playlistId = playlistId, busy = true, removingIndex = index)
+        playlistJob = viewModelScope.launch {
+            try {
+                Backend.removeFromPlaylist(playlistId, track.id, setVideoId)
+                updateCachedCollection(Screen.Playlist(playlistId)) { collection ->
+                    collection.copy(tracks = collection.tracks.filterNot { it.setVideoId == setVideoId })
+                }
+                val title = track.title.ifBlank { "song" }
+                _playlistEdit.update {
+                    if (it.playlistId == playlistId) it.copy(busy = false, removingIndex = null, notice = "Removed \"$title\"")
+                    else it
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _playlistEdit.update {
+                    if (it.playlistId == playlistId) it.copy(busy = false, removingIndex = null, error = e.message ?: "Couldn't remove the song")
+                    else it
+                }
             }
         }
     }

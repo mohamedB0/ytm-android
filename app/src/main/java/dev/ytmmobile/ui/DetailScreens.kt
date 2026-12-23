@@ -21,16 +21,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +61,7 @@ import dev.ytmmobile.ArtistPage
 import dev.ytmmobile.Card
 import dev.ytmmobile.Collection
 import dev.ytmmobile.DetailState
+import dev.ytmmobile.PlaylistEditState
 
 @Composable
 fun DetailScreens(vm: AppViewModel) {
@@ -86,12 +96,27 @@ private fun BackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
 private fun CollectionScreen(collection: Collection, state: DetailState, vm: AppViewModel) {
     val tracks = collection.tracks
     val isPlaylist = collection.kind == "playlist"
+    val library by vm.library.collectAsState()
+    val edit by vm.playlistEdit.collectAsState()
+    val editState = if (edit.playlistId == collection.id) edit else PlaylistEditState(playlistId = collection.id)
+    val canEdit = isPlaylist && collection.editable && library.signedIn
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             DetailHeader(
                 title = collection.title,
                 subtitle = collection.subtitle.takeIf { it.isNotBlank() },
                 onBack = vm::back,
+                trailing = if (canEdit) {
+                    {
+                        PlaylistMenu(
+                            enabled = !editState.busy,
+                            onRename = { vm.openRenamePlaylist(collection.id) },
+                            onDelete = { vm.openDeletePlaylist(collection.id) },
+                        )
+                    }
+                } else {
+                    null
+                },
             )
         }
         item {
@@ -170,14 +195,38 @@ private fun CollectionScreen(collection: Collection, state: DetailState, vm: App
                         Text("Shuffle")
                     }
                 }
+                val inlineError = editState.error
+                val inlineNotice = editState.notice
+                if (!editState.renameOpen && !editState.deleteOpen && !inlineError.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = inlineError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else if (!editState.renameOpen && !editState.deleteOpen && !inlineNotice.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = inlineNotice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
             }
         }
-        itemsIndexed(tracks, key = { i, t -> "${t.id}-$i" }) { i, track ->
+        itemsIndexed(tracks, key = { i, t -> "${t.id}-${t.setVideoId ?: i}" }) { i, track ->
             TrackRow(
                 track = track,
                 onClick = { vm.playTracks(tracks, i) },
                 onAddToQueue = { vm.addToQueue(track) },
+                onRemove = if (canEdit && track.setVideoId != null) {
+                    { vm.removeFromPlaylist(collection.id, i, track) }
+                } else {
+                    null
+                },
+                removeEnabled = !editState.busy,
+                removing = editState.busy && editState.removingIndex == i,
                 index = i + 1,
             )
         }
@@ -185,6 +234,152 @@ private fun CollectionScreen(collection: Collection, state: DetailState, vm: App
             item { LoadMoreFooter(state, vm) }
         }
     }
+    if (editState.renameOpen) {
+        RenamePlaylistDialog(
+            collection = collection,
+            state = editState,
+            onDismiss = vm::closePlaylistDialog,
+            onRename = { title -> vm.renamePlaylist(collection.id, title) },
+        )
+    }
+    if (editState.deleteOpen) {
+        DeletePlaylistDialog(
+            collection = collection,
+            state = editState,
+            onDismiss = vm::closePlaylistDialog,
+            onDelete = { vm.deletePlaylist(collection.id) },
+        )
+    }
+}
+
+@Composable
+private fun PlaylistMenu(enabled: Boolean, onRename: () -> Unit, onDelete: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = enabled) {
+            Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Rename playlist") },
+                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                enabled = enabled,
+                onClick = {
+                    open = false
+                    onRename()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Delete playlist", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                },
+                enabled = enabled,
+                onClick = {
+                    open = false
+                    onDelete()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RenamePlaylistDialog(
+    collection: Collection,
+    state: PlaylistEditState,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+) {
+    var title by rememberSaveable(collection.id, collection.title) { mutableStateOf(collection.title) }
+    AlertDialog(
+        onDismissRequest = { if (!state.busy) onDismiss() },
+        title = { Text("Rename playlist") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Playlist name") },
+                    enabled = !state.busy,
+                )
+                if (!state.error.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = state.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onRename(title) },
+                enabled = title.isNotBlank() && !state.busy,
+            ) {
+                if (state.busy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !state.busy) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun DeletePlaylistDialog(
+    collection: Collection,
+    state: PlaylistEditState,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!state.busy) onDismiss() },
+        title = { Text("Delete playlist?") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    text = "\"${collection.title}\" will be permanently deleted from your YouTube Music library.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (!state.error.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = state.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDelete,
+                enabled = !state.busy,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            ) {
+                if (state.busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onError,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("Delete")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !state.busy) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

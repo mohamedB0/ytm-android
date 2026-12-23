@@ -181,6 +181,42 @@ pub extern "system" fn Java_dev_ytmmobile_Core_createPlaylist<'a>(
     reply(&mut env, || async { page(parse::create_playlist(&title, &video_id).await) })
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_removeFromPlaylist<'a>(
+    mut env: JNIEnv<'a>,
+    _: JClass<'a>,
+    playlist_id: JString<'a>,
+    video_id: JString<'a>,
+    set_video_id: JString<'a>,
+) -> jstring {
+    let playlist_id = arg(&mut env, &playlist_id);
+    let video_id = arg(&mut env, &video_id);
+    let set_video_id = arg(&mut env, &set_video_id);
+    reply(&mut env, || async { page(parse::remove_from_playlist(&playlist_id, &video_id, &set_video_id).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_renamePlaylist<'a>(
+    mut env: JNIEnv<'a>,
+    _: JClass<'a>,
+    playlist_id: JString<'a>,
+    title: JString<'a>,
+) -> jstring {
+    let playlist_id = arg(&mut env, &playlist_id);
+    let title = arg(&mut env, &title);
+    reply(&mut env, || async { page(parse::rename_playlist(&playlist_id, &title).await) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ytmmobile_Core_deletePlaylist<'a>(
+    mut env: JNIEnv<'a>,
+    _: JClass<'a>,
+    playlist_id: JString<'a>,
+) -> jstring {
+    let playlist_id = arg(&mut env, &playlist_id);
+    reply(&mut env, || async { page(parse::delete_playlist(&playlist_id).await) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

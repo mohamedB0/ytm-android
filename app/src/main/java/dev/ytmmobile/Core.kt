@@ -44,4 +44,10 @@ object Core {
     external fun addToPlaylist(playlistId: String, videoId: String): String
 
     external fun createPlaylist(title: String, videoId: String): String
+
+    external fun removeFromPlaylist(playlistId: String, videoId: String, setVideoId: String): String
+
+    external fun renamePlaylist(playlistId: String, title: String): String
+
+    external fun deletePlaylist(playlistId: String): String
 }

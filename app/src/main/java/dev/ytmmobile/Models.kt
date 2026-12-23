@@ -22,6 +22,7 @@ data class Track(
     @SerialName("music_video") val musicVideo: Boolean = false,
     val video: Boolean = false,
     val explicit: Boolean = false,
+    @SerialName("set_video_id") val setVideoId: String? = null,
 ) {
     fun artistLine(): String = artists.joinToString(", ") { it.name }
     fun artwork(): String? = thumbs.maxByOrNull { it.width.toLong() * it.height }?.url
@@ -96,6 +97,7 @@ data class Collection(
     val thumbs: List<Thumb> = emptyList(),
     val tracks: List<Track> = emptyList(),
     val continuation: String? = null,
+    val editable: Boolean = false,
 ) {
     fun artwork(): String? = thumbs.maxByOrNull { it.width.toLong() * it.height }?.url
     fun totalSeconds(): Int = tracks.sumOf { it.duration ?: 0 }

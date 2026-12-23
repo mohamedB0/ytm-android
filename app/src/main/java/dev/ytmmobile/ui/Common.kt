@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -105,6 +106,9 @@ fun TrackRow(
     track: Track,
     onClick: () -> Unit,
     onAddToQueue: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    removeEnabled: Boolean = true,
+    removing: Boolean = false,
     highlight: Boolean = false,
     index: Int? = null,
     modifier: Modifier = Modifier,
@@ -175,7 +179,26 @@ fun TrackRow(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        } else {
+        }
+        if (onRemove != null) {
+            if (removing) {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            } else {
+                IconButton(onClick = onRemove, enabled = removeEnabled, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.RemoveCircleOutline,
+                        contentDescription = "Remove from playlist",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else if (onAddToQueue == null) {
             Spacer(Modifier.width(4.dp))
         }
     }
@@ -317,9 +340,14 @@ fun SectionTitle(
     }
 }
 
-/** Top bar of a detail page with a back arrow, title and optional subtitle. */
+/** Top bar of a detail page with a back arrow, title, optional subtitle and trailing actions. */
 @Composable
-fun DetailHeader(title: String, subtitle: String? = null, onBack: () -> Unit) {
+fun DetailHeader(
+    title: String,
+    subtitle: String? = null,
+    onBack: () -> Unit,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -333,6 +361,7 @@ fun DetailHeader(title: String, subtitle: String? = null, onBack: () -> Unit) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (trailing != null) trailing()
     }
 }
 

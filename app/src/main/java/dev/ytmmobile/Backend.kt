@@ -93,6 +93,15 @@ object Backend {
     suspend fun createPlaylist(title: String, videoId: String): PlaylistChange =
         call({ Core.createPlaylist(title, videoId) }, PlaylistChange.serializer())
 
+    suspend fun removeFromPlaylist(playlistId: String, videoId: String, setVideoId: String): PlaylistChange =
+        call({ Core.removeFromPlaylist(playlistId, videoId, setVideoId) }, PlaylistChange.serializer())
+
+    suspend fun renamePlaylist(playlistId: String, title: String): PlaylistChange =
+        call({ Core.renamePlaylist(playlistId, title) }, PlaylistChange.serializer())
+
+    suspend fun deletePlaylist(playlistId: String): PlaylistChange =
+        call({ Core.deletePlaylist(playlistId) }, PlaylistChange.serializer())
+
     suspend fun stream(videoId: String): StreamResult =
         withContext(Dispatchers.IO) { streamBlocking(videoId) }
 

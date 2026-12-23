@@ -39,6 +39,9 @@ pub struct Track {
     /// Marked explicit (the "E" badge).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,
+    /// The row's own id in a playlist, which removing it needs (a song can appear twice).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_video_id: Option<String>,
 }
 
 impl Track {
@@ -115,6 +118,8 @@ pub struct Collection {
     pub tracks: Vec<Track>,
     /// Token for the next page of songs; `None` on the last page.
     pub continuation: Option<String>,
+    /// A playlist of the signed-in account's own, which it can rename, delete and edit.
+    pub editable: bool,
 }
 
 /// A search's answer: songs for the songs/videos filters, cards for the rest.

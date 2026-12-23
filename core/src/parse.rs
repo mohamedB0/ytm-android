@@ -180,6 +180,7 @@ fn parse_album(v: &Value, id: &str) -> Option<Collection> {
         thumbs,
         tracks,
         continuation: None,
+        editable: false,
     })
 }
 
@@ -255,6 +256,8 @@ pub async fn playlist_more(token: &str) -> anyhow::Result<PlaylistMore> {
 fn parse_playlist(v: &Value, id: &str) -> Option<(Collection, Option<String>, Option<u64>)> {
     let two = &v["contents"]["twoColumnBrowseResultsRenderer"];
     let h = header(two)?;
+    let first = &two["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"][0];
+    let editable = !first["musicEditablePlaylistDetailHeaderRenderer"].is_null();
     let shelf = &two["secondaryContents"]["sectionListRenderer"]["contents"][0];
     let shelf = if shelf["musicPlaylistShelfRenderer"].is_null() { &shelf["musicShelfRenderer"] } else { &shelf["musicPlaylistShelfRenderer"] };
     let (tracks, token) = list_page(arr(&shelf["contents"]));
@@ -284,6 +287,7 @@ fn parse_playlist(v: &Value, id: &str) -> Option<(Collection, Option<String>, Op
             thumbs: thumbs(thumb),
             tracks,
             continuation: token.clone(),
+            editable,
         },
         token,
         count,
@@ -442,10 +446,47 @@ pub async fn create_playlist(title: &str, video_id: &str) -> anyhow::Result<Play
     Ok(PlaylistChange { playlist_id: id.to_owned() })
 }
 
+/// Remove the playlist row `set_video_id` (holding `video_id`) from a playlist.
+pub async fn remove_from_playlist(playlist_id: &str, video_id: &str, set_video_id: &str) -> anyhow::Result<PlaylistChange> {
+    anyhow::ensure!(api::signed_in(), "Sign in to edit playlists");
+    anyhow::ensure!(!playlist_id.is_empty() && !video_id.is_empty() && !set_video_id.is_empty(), "This song can't be removed from the playlist");
+    let body = json!({
+        "playlistId": playlist_id,
+        "actions": [{
+            "action": "ACTION_REMOVE_VIDEO",
+            "removedVideoId": video_id,
+            "setVideoId": set_video_id,
+        }],
+    });
+    write("browse/edit_playlist", body).await?;
+    Ok(PlaylistChange { playlist_id: playlist_id.to_owned() })
+}
+
+/// Rename one of the signed-in account's playlists.
+pub async fn rename_playlist(playlist_id: &str, title: &str) -> anyhow::Result<PlaylistChange> {
+    anyhow::ensure!(api::signed_in(), "Sign in to edit playlists");
+    let title: String = title.trim().chars().filter(|c| !matches!(c, '<' | '>')).collect();
+    anyhow::ensure!(!title.is_empty(), "Name the playlist first");
+    let body = json!({
+        "playlistId": playlist_id,
+        "actions": [{ "action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title }],
+    });
+    write("browse/edit_playlist", body).await?;
+    Ok(PlaylistChange { playlist_id: playlist_id.to_owned() })
+}
+
+/// Delete one of the signed-in account's own playlists.
+pub async fn delete_playlist(playlist_id: &str) -> anyhow::Result<PlaylistChange> {
+    anyhow::ensure!(api::signed_in(), "Sign in to edit playlists");
+    let id = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+    write("playlist/delete", json!({ "playlistId": id })).await?;
+    Ok(PlaylistChange { playlist_id: playlist_id.to_owned() })
+}
+
 /// Check the response here so a rejected edit never looks successful in the UI.
 async fn write(endpoint: &str, body: Value) -> anyhow::Result<Value> {
     let value = api::call(endpoint, body).await?;
-    if value["status"].as_str().is_some_and(|s| !s.contains("SUCCEEDED")) {
+    if value["status"].as_str().is_some_and(|s| !s.contains("SUCCEEDED") && s != "SUCCESS") {
         anyhow::bail!("YouTube Music rejected the change");
     }
     Ok(value)
@@ -836,6 +877,7 @@ fn lockup_target(tap: &Value, title: &str, thumbs: &[Thumb], artists: &[Link], e
                 music_video: music_video(&[tap]),
                 video: has_video(&[tap]),
                 explicit,
+                set_video_id: None,
             },
         });
     }
@@ -902,6 +944,7 @@ fn two_row(r: &Value) -> Option<Card> {
                 music_video: music_video(&[nav]),
                 video: has_video(&[nav]),
                 explicit: explicit(&r["subtitleBadges"]),
+                set_video_id: None,
             },
         }
     } else if let Some(playlist) = nav["watchPlaylistEndpoint"]["playlistId"].as_str() {
@@ -989,11 +1032,19 @@ fn explicit(badges: &Value) -> bool {
 fn list_item(r: &Value) -> Option<Track> {
     let cols = arr(&r["flexColumns"]);
     let col = |i: usize| cols.get(i).map(|c| &c["musicResponsiveListItemFlexColumnRenderer"]["text"]);
-    let title = text(col(0)?)?;
+    let title_col = col(0)?;
+    let title = text(title_col)?;
     let id = r["playlistItemData"]["videoId"]
         .as_str()
-        .or_else(|| runs(col(0)?).find_map(|run| run["navigationEndpoint"]["watchEndpoint"]["videoId"].as_str()))?
+        .or_else(|| runs(title_col).find_map(|run| run["navigationEndpoint"]["watchEndpoint"]["videoId"].as_str()))?
         .to_owned();
+    // Removing a song takes the row's own id: a playlist can hold the same song twice.
+    let set_video_id = r["playlistItemData"]["playlistSetVideoId"]
+        .as_str()
+        .or_else(|| r["playlistSetVideoId"].as_str())
+        .or_else(|| runs(title_col).find_map(|run| run["navigationEndpoint"]["watchEndpoint"]["playlistSetVideoId"].as_str()))
+        .filter(|set| !set.is_empty())
+        .map(str::to_owned);
     // The second column starts with the artists ("A & B", linked or not), then on
     // search rows " • Album • 3:22"; the rest hold plays, album and so on.
     let mut artists = Vec::new();
@@ -1063,6 +1114,7 @@ fn list_item(r: &Value) -> Option<Track> {
         music_video,
         video,
         explicit: explicit(&r["badges"]),
+        set_video_id,
     })
 }
 
@@ -1394,7 +1446,7 @@ mod tests {
             }
         });
         let row = |id: &str, title: &str| json!({"musicResponsiveListItemRenderer": {
-            "playlistItemData": {"videoId": id},
+            "playlistItemData": {"videoId": id, "playlistSetVideoId": format!("set-{id}")},
             "flexColumns": [column(&[(title, Some("MUSIC_PAGE_TYPE_ALBUM"))]), column(&[("Artist", Some("MUSIC_PAGE_TYPE_ARTIST"))])],
         }});
         let v = json!({
@@ -1412,9 +1464,35 @@ mod tests {
         assert_eq!(c.subtitle, "Owner");
         assert_eq!(c.artists[0].id.as_deref(), Some("UCowner"));
         assert_eq!(c.tracks.len(), 1);
+        assert_eq!(c.tracks[0].set_video_id.as_deref(), Some("set-a"));
         assert_eq!(c.continuation.as_deref(), Some("next"));
         assert_eq!(token.as_deref(), Some("next"));
         assert_eq!(count, Some(2));
+        assert!(!c.editable);
+    }
+
+    #[test]
+    fn marks_an_owned_playlist_editable() {
+        let h = json!({
+            "musicEditablePlaylistDetailHeaderRenderer": {
+                "playlistId": "PLmine",
+                "header": {"musicResponsiveHeaderRenderer": {
+                    "title": {"runs": [{"text": "My Playlist"}]},
+                    "secondSubtitle": {"runs": [{"text": "1 song"}]},
+                    "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": []}}},
+                }},
+                "editHeader": {"musicPlaylistEditHeaderRenderer": {"privacy": "PRIVATE"}},
+            }
+        });
+        let v = json!({
+            "contents": {"twoColumnBrowseResultsRenderer": {
+                "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [h]}}}}],
+                "secondaryContents": {"sectionListRenderer": {"contents": [{"musicPlaylistShelfRenderer": {"contents": []}}]}},
+            }}
+        });
+        let (c, _, _) = parse_playlist(&v, "PLmine").unwrap();
+        assert_eq!(c.title, "My Playlist");
+        assert!(c.editable);
     }
 
     #[test]
