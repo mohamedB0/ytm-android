@@ -5,3 +5,6 @@ build/
 app/build/
 app/src/main/jniLibs/
 local.properties
+*.jks
+*.keystore
+keystore.b64

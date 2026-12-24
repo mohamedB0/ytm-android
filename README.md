@@ -17,10 +17,14 @@ Unofficial: not affiliated with YouTube or Google, or with the Aeri project.
        git push -u origin main
 
 3. Open the repository's **Actions** tab and wait for **Build APK** to finish.
-4. Open that run and download **ytm-mobile-apk** under Artifacts.
-5. Unzip it, copy `app-debug.apk` to your phone, open it and allow the install.
+4. Open that run and download **ytm-mobile-release** under Artifacts.
+5. Unzip it, copy `app-release.apk` to your phone, open it and allow the install.
 
-Each build is signed with a fresh debug key, so uninstall the old app before installing a new one.
+Builds are signed with the same release key, so new versions install over the old app.
+Signed builds need four repository secrets (Settings → Secrets and variables → Actions):
+`RELEASE_KEYSTORE_BASE64` (base64 of the `.jks` file), `RELEASE_STORE_PASSWORD`,
+`RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD`. Pushing a `v*` tag also publishes the APK
+as a GitHub Release.
 
 ### Building locally
 
@@ -29,7 +33,9 @@ The app needs the Rust core (`libytmcore.so`), so install Rust, the Android NDK 
 
     cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 28 -o ../app/src/main/jniLibs build --release --locked
 
-Then run `./gradlew :app:assembleDebug` (or just let GitHub Actions do both steps).
+Then run `./gradlew :app:assembleRelease` with `RELEASE_KEYSTORE_PATH`, `RELEASE_STORE_PASSWORD`,
+`RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` set (or just let GitHub Actions do both steps).
+The output is `app/build/outputs/apk/release/app-release.apk`.
 
 ## Not done yet
 
