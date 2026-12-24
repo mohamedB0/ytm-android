@@ -33,4 +33,4 @@ Then run `./gradlew :app:assembleDebug` (or just let GitHub Actions do both step
 
 ## Not done yet
 
-Downloads, and deeper playlist editing (removing songs, renaming and deleting playlists).
+Downloads and offline playback.
